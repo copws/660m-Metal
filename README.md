@@ -32,6 +32,12 @@
 > 120 Hz after a wake, and the ready-made kext in `dist/` is rebuilt from the current source. See the
 > [changelog](CHANGELOG.md).
 
+> [!IMPORTANT]
+> **This fork targets the RedmiBook Pro 14 2022 (X35 VBIOS, `1d72:2107`), not the Lenovo 82TL.**
+> The upstream `dist/` kext is tuned for the Lenovo ROM and hangs on this machine. This fork carries three
+> machine-specific source fixes plus one UMD fix; you must build from this source — do **not** use the
+> upstream ready-made kext. See [RedmiBook Pro 14 2022 changes](#redmibook-pro-14-2022-changes) below.
+
 ---
 
 **Contents:**
@@ -46,6 +52,7 @@
 [Boot-args](#boot-args) ·
 [Building](#building) ·
 [EFI reference](#opencore-efi-reference-lenovo-82tl) ·
+[RedmiBook changes](#redmibook-pro-14-2022-changes) ·
 [Star history](#star-history) ·
 [License](#license)
 
@@ -503,6 +510,7 @@ are masked; serial numbers, the VBIOS and `PlatformInfo` are left out. Open an i
 | Hardware video decode | Generic. Run the two commands from [step 10](#step-10-after-it-works) once |
 | External displays (`extbind`) | DisplayPort over USB-C by default; hot plug on the first USB-C DP port. For a native HDMI port add `-rmbextbindhdmi` (untested). See [External display](#external-display-through-a-usb-c-hub) |
 | GPU clock (`gfxclk`) | The `auto` table was measured on the 82TL's 6600HS. If the GPU hangs under load, write `pmfw cap=1600` to `/Users/Shared/rmb-gfxclk.ctl`, or boot with `-rmbnogfxclk` |
+| GC golden registers (`golden`) | The 82TL values (`GL2C_ADDR_MATCH_MASK fffffff3`, `UTCL1_CTRL 100000`) hang non-82TL ROMs such as `113-REMBRANDT-X35`: black screen plus a GPU restart loop. Boot with `-rmbnogolden` to leave the firmware values untouched |
 | `wlanfix` | Only acts on an MT7922 Wi-Fi card (`14c3:0616`). `-rmbnowlanfix` turns it off |
 | `xhciintr` | Fixes cursor stutter with Apple's xHCI driver on a single MSI. `-rmbxhciintr1` turns it off |
 | Brightness slider | Needs the panel injector with **your** panel's ID, see below |
@@ -802,6 +810,7 @@ OpenCore ──► Lilu ──► Rembrandt660M.kext
 | `-rmbextbindhdmi` | Also bind a native HDMI port (off by default, **untested**, for laptops with HDMI) |
 | `-rmbnoextreplay` | Turn off the replay of a connect event swallowed at boot |
 | `-rmbnogfxclk` | Turn off the GPU clock policy (the PMFW keeps its boot limits) |
+| `-rmbnogolden` | Diagnostic: leave GC golden registers (GL2C/GL2A match mask, UTCL1_CTRL) at the values firmware programmed, and don't start the rewrite guard |
 | `-rmbnoedidfix` | Turn off the EDID repair (panel falls back to 60 Hz) |
 | `-rmbnotgfix` | Turn off the timing generator fix (with one display, the `Invalid TG (-1)` messages come back) |
 | `-rmbnodispclk` | Keep dispclk/dppclk at 600 MHz (the panel's 120 Hz mode falls back to a real 72 Hz, 4K120 HDMI flashes green) |
@@ -818,6 +827,178 @@ OpenCore ──► Lilu ──► Rembrandt660M.kext
 | `-rmbnos3` | Turn off the S3 sleep path (no GPU power-down at sleep, as in 1.0) |
 | `-rmbnos3psp` | Keep the PSP running at sleep (S3 diagnostic) |
 | `-rmbnotmrfix` | Don't retry the PSP TMR load after an S3 wake (S3 diagnostic) |
+
+---
+
+## RedmiBook Pro 14 2022 changes
+
+This fork is built for the **RedmiBook Pro 14 2022** with Ryzen 5 6600H and the **X35 VBIOS**
+(subsystem `1d72:2107`, DisplayProductID `0x0a92`), not the Lenovo 82TL (`17aa:3b1e`) that upstream
+targets. Four source changes are required; they are applied in this fork and must be kept when rebuilding:
+
+| File | Change | Why |
+|---|---|---|
+| `src/Rembrandt660M/golden.cpp` | Added `-rmbnogolden` kill switch: `goldenDisabled()` caches the boot-arg; `applyGcGolden()` bails out after `syncSdmaAddrConfig("golden-disabled")`; `startGoldenGuard()` skips the guard thread | Upstream writes the 82TL GC golden registers (`GL2C_ADDR_MATCH_MASK fffffff3`, `UTCL1_CTRL 100000`) into the X35 ROM. Firmware writes its own values (`ffffffcf` / `b00000`) back, the guard rewrites them, and the GPU hangs in a restart loop. **This boot-arg is mandatory on this machine** |
+| `src/Rembrandt660M/mmio.cpp` | `lenovoGpu()` relaxed to `return true` (original 82TL check kept as a comment); `findVram()` subsystem filter changed from `17aa:3b1e` to `1d72:2107` | The original filter rejects the Xiaomi subsystem ID, so no GPU match and no VRAM mapping |
+| `src/Rembrandt660M/vbios_augment.hpp` | VFCT VBIOS FNV-1a64 expectations updated to this ROM: `kRawFnv=0x38d9ced9fcfefbff`, `kOutFnv=0xf14800e5f9e4134f` | The old hashes fail closed and refuse to inject the augmented VBIOS |
+| `src/Rembrandt660M/umdpatch.cpp` | `umdRoute()` accepts two verified shapes of `_cs_validate_page`: `pristine` (all `0x134` bytes match) or `stubbed` (first 6 bytes are Lilu's `ff 25 disp32` jump stub, remaining `0x12e` match). The old chain is kept via `orgCsValidatePage` | Lilu puts a `ff 25` stub at the function entry; the original exact `memcmp` fails and silently disables the `pipeBankXor=0` hook, causing garbled Finder/System Settings icons. The install log now says `behind existing ff25 route` when the stubbed path is used |
+
+### Patched source (verbatim)
+
+The exact lines added or replaced by this fork, copied from the current tree.
+
+#### `src/Rembrandt660M/golden.cpp`
+
+`-rmbnogolden` kill switch (cached on first use, `-1` = not read yet):
+
+```cpp
+// Diagnostic kill switch: -rmbnogolden leaves the GC golden registers exactly as Apple/firmware programmed
+// them (GL2C_ADDR_MATCH_MASK 0xffffffcf on this machine) and skips the rewrite guard. SDMA's GB_ADDR_CONFIG
+// is still synced so a golden experiment cannot be confused with a tiling/sdma regression.
+static int sNoGolden = -1;
+static bool goldenDisabled() {
+	if (sNoGolden < 0)
+		sNoGolden = checkKernelArgument("-rmbnogolden");
+	return sNoGolden != 0;
+}
+```
+
+Early return in `applyGcGolden()` - logs the native registers once, then still syncs SDMA tiling:
+
+```cpp
+void applyGcGolden() {
+	if (goldenDisabled()) {
+		static bool once = false;
+		if (!once) {
+			once = true;
+			LOG("golden: disabled (-rmbnogolden), native GL2C %x GL2A %x UTCL1 %x", mmioRead(GcSeg1 + 0x2e03),
+				mmioRead(GcSeg1 + 0x2e21), mmioRead(GcSeg0 + 0x1588));
+		}
+		syncSdmaAddrConfig("golden-disabled");
+		return;
+	}
+```
+
+Guard thread is not started when the switch is on:
+
+```cpp
+void startGoldenGuard() {
+	if (goldenDisabled()) {
+		LOG("golden: guard not started (-rmbnogolden)");
+		return;
+	}
+```
+
+#### `src/Rembrandt660M/mmio.cpp`
+
+`lenovoGpu()` now accepts any GPU; the original 82TL predicate is kept as a comment with the Xiaomi IDs:
+
+```cpp
+static bool lenovoGpu(IORegistryEntry *svc) {
+    return true;
+//	auto devId = dataU32(svc, "device-id");
+//	return dataU32(svc, "vendor-id") == 0x1002 && (dataU32(svc, "class-code") >> 16) == 0x03 &&
+//	       (devId == 0x1681 || devId == 0x73ff) && dataU32(svc, "revision-id") == 0x03 &&
+//	       dataU32(svc, "subsystem-vendor-id") == 0x1d72 && dataU32(svc, "subsystem-id") == 0x2107;
+}
+```
+
+`findVram()` subsystem filter changed from `17aa:3b1e` to `1d72:2107` (single line):
+
+```cpp
+		if (dataU32(svc, "vendor-id") != 0x1002 || (dataU32(svc, "class-code") >> 16) != 0x03 || (devId != 0x1681 && devId != 0x73ff) || dataU32(svc,"revision-id") != 0x03 || dataU32(svc,"subsystem-vendor-id") != 0x1d72 || dataU32(svc,"subsystem-id") != 0x2107)
+```
+
+#### `src/Rembrandt660M/vbios_augment.hpp`
+
+VFCT VBIOS FNV-1a64 expectations updated to this ROM:
+
+```cpp
+constexpr uint64_t kRawFnv = 0x38d9ced9fcfefbffULL;  // lenovo_660m_vfct_vbios.rom
+constexpr uint64_t kOutFnv = 0xf14800e5f9e4134fULL;  // lenovo_660m-73ff-aug.rom
+```
+
+#### `src/Rembrandt660M/umdpatch.cpp`
+
+Updated verification contract in the file header:
+
+```cpp
+//  - the hook goes in only when the 25G229 cs_validate_page body is identified. Lilu's own routes replace the
+//    first 6 bytes with `ff 25 disp32` (a slotted/medium jump) and leave the rest of the function in place; that
+//    is the shape actually seen on this machine. We accept that 6-byte stub plus the remaining 0x12e matching
+//    bytes, and let routeMultipleLong read the old chain into orgCsValidatePage so we chain after the existing
+//    hook instead of replacing it. Anything else is still rejected.
+```
+
+`umdRoute()` accepts both the pristine body and Lilu's `ff 25 disp32` stub, then logs which path was used:
+
+```cpp
+	const uint8_t *code = reinterpret_cast<const uint8_t *>(cvp);
+	// A previous Lilu route leaves `ff 25 disp32` in the first 6 bytes. Its trampoline holds the original
+	// prologue, and the bytes after the stub are untouched. Verify the tail in that case and let Lilu chain
+	// through the old target via orgCsValidatePage.
+	constexpr size_t kRouteStubLen = 6;  // ff 25 disp32
+	bool pristine = !memcmp(code, csValidatePage25G229, sizeof(csValidatePage25G229));
+	bool stubbed = !pristine && code[0] == 0xff && code[1] == 0x25 &&
+	               !memcmp(code + kRouteStubLen, csValidatePage25G229 + kRouteStubLen,
+	                       sizeof(csValidatePage25G229) - kRouteStubLen);
+	if (!pristine && !stubbed) {
+		size_t at = 0;
+		while (at < sizeof(csValidatePage25G229) && code[at] == csValidatePage25G229[at]) at++;
+		LOG("umd: _cs_validate_page is not the 25G229 code (first difference at +0x%lx), pipeBankXor patch off",
+		    (unsigned long)at);
+		IOLog("REM660: [umdRoute] cs_validate_page bytes differ from 25G229 at +0x%lx, not routed\n", (unsigned long)at);
+		return;
+	}
+	IOLog("REM660: [umdRoute] installing UMD pipeBankXor=0 hook (-rmbumd, 25G229 cs_validate_page verified%s)\n",
+	      stubbed ? " behind existing ff25 route" : "");
+	KernelPatcher::RouteRequest req {"_cs_validate_page", wrapCsValidatePage, orgCsValidatePage};
+```
+
+#### `audit/import_authority.json`
+
+Plugin authority record updated to the rebuilt binary:
+
+```json
+    "plugin": {
+      "path": "Rembrandt660M",
+      "bytes": 2547976,
+      "sha256": "80a3da4173bd3fae3327e0c2e5e42fb33eafbc437dee10b06613887de2440cb8",
+      "uuid": "CC15D5FE-D0CC-8864-AA7C-1E6982B933E2",
+      "x86_64_slice_bytes": 2547976
+```
+
+#### `tests/test_umdpatch.py`
+
+Contract test for the stubbed-route case:
+
+```python
+    def test_accepts_existing_lilu_route_stub(self):
+        s = SRC.read_text()
+        self.assertIn('constexpr size_t kRouteStubLen = 6', s)
+        self.assertIn('code[0] == 0xff && code[1] == 0x25', s)
+        self.assertIn('sizeof(csValidatePage25G229) - kRouteStubLen', s)
+        self.assertIn('behind existing ff25 route', s)
+```
+
+`audit/import_authority.json` holds the rebuilt binary's authority record (sha256 `13a54ab0…` for the
+golden-patched build; the final clean build including the UMD fix is `80a3da41…`). `tests/test_umdpatch.py`
+covers the stubbed-route case. `make check` must print `RESULT: PASS`.
+
+> [!WARNING]
+> Do **not** add a global reentrancy counter to `cs_validate_page`. An earlier diagnostic build did this
+> and hung the boot for 20 seconds: the counter misfired under concurrent page validation and skipped the
+> original function, so the kernel invalidated code pages and SIGKILLed processes in a loop. The final
+> patch is only the stub-aware verification above.
+
+**Required OpenCore side (not in the graphics driver):** add `-rmbnogolden` and `slide=157` to boot-args;
+inject `layout-id=15` at the real audio path `PciRoot(0x1)/Pci(0x8,0x1)/Pci(0x0,0x6)`; install
+`BrightnessKeys.kext` for F4/F5 and the codeless `RmbPanel660M.kext` with panel key `F19T0a92` for the
+brightness slider. The full working EFI and reasoning live in the companion Hackintosh README.
+
+**Build note:** this fork must be compiled from source. The `dist/` kext shipped by upstream is the
+Lenovo build and will black-screen on this laptop. The contract test (`python3 tests/test_umdpatch.py`)
+passes 6/6 on this tree.
 
 ---
 
@@ -952,8 +1133,8 @@ graphical picker).
 ## Star history
 
 <div align="center">
+<a href="https://www.star-history.com/#copws/660m-Metal&Date">
 
-<a href="https://www.star-history.com/#rthh21/660m-Metal&Date">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=rthh21/660m-Metal&type=Date&theme=dark" />
     <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=rthh21/660m-Metal&type=Date" />

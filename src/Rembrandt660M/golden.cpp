@@ -39,7 +39,27 @@ const Golden kGoldenGc1033[] {
 
 }  // namespace
 
+// Diagnostic kill switch: -rmbnogolden leaves the GC golden registers exactly as Apple/firmware programmed
+// them (GL2C_ADDR_MATCH_MASK 0xffffffcf on this machine) and skips the rewrite guard. SDMA's GB_ADDR_CONFIG
+// is still synced so a golden experiment cannot be confused with a tiling/sdma regression.
+static int sNoGolden = -1;
+static bool goldenDisabled() {
+	if (sNoGolden < 0)
+		sNoGolden = checkKernelArgument("-rmbnogolden");
+	return sNoGolden != 0;
+}
+
 void applyGcGolden() {
+	if (goldenDisabled()) {
+		static bool once = false;
+		if (!once) {
+			once = true;
+			LOG("golden: disabled (-rmbnogolden), native GL2C %x GL2A %x UTCL1 %x", mmioRead(GcSeg1 + 0x2e03),
+				mmioRead(GcSeg1 + 0x2e21), mmioRead(GcSeg0 + 0x1588));
+		}
+		syncSdmaAddrConfig("golden-disabled");
+		return;
+	}
 	LOG("golden: GL2C_ADDR_MATCH_MASK %x UTCL1_CTRL %x GRBM_STATUS %x", mmioRead(GcSeg1 + 0x2e03), mmioRead(GcSeg0 + 0x1588),
 		mmioRead(GcSeg0 + 0xda4));
 	for (auto &g : kGoldenGc1033) {
@@ -102,6 +122,10 @@ static void guard(void *, wait_result_t) {
 }
 
 void startGoldenGuard() {
+	if (goldenDisabled()) {
+		LOG("golden: guard not started (-rmbnogolden)");
+		return;
+	}
 	thread_t t;
 	if (kernel_thread_start(guard, nullptr, &t) == KERN_SUCCESS)
 		thread_deallocate(t);

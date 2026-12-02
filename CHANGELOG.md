@@ -3,6 +3,29 @@
 All releases target **macOS 26.7 build 25G229** only. Each version was tested on a Lenovo 82TL
 (Ryzen 5 6600HS, Radeon 660M) before release.
 
+## Fork: RedmiBook Pro 14 2022 (unreleased)
+
+Machine-specific port from upstream `d5937e5` (v1.1.0). Tested on a RedmiBook Pro 14 2022
+(Ryzen 5 6600H, Radeon 660M, X35 VBIOS `1d72:2107`) running macOS 26.7 `25G229`.
+
+### Changed
+
+- `golden.cpp`: added the `-rmbnogolden` kill switch — skips GC golden register writes and the guard
+  thread, keeps SDMA `GB_ADDR_CONFIG` sync. Fixes black screen and the ~32 s GPU restart loop caused by
+  applying the Lenovo 82TL register values to the X35 ROM. **Required boot-arg on this machine.**
+- `mmio.cpp`: `lenovoGpu()` relaxed to `return true`; `findVram()` subsystem filter changed from
+  `17aa:3b1e` to `1d72:2107` so the Xiaomi GPU is matched and its VRAM mapped.
+- `vbios_augment.hpp`: VFCT FNV-1a64 hashes updated to this machine's ROM (`kRawFnv=0x38d9ced9fcfefbff`,
+  `kOutFnv=0xf14800e5f9e4134f`); the old values failed closed.
+- `umdpatch.cpp`: `umdRoute()` now accepts either the pristine 25G229 `_cs_validate_page` bytes or a
+  Lilu `ff 25 disp32` stub in the first 6 bytes followed by `0x12e` matching bytes. Fixes garbled
+  Finder/System Settings icons when Lilu has already routed the function.
+- `audit/import_authority.json` and `tests/test_umdpatch.py`: rebuilt binary authority record and
+  stubbed-route contract. `python3 tests/test_umdpatch.py` passes 6/6.
+
+See [RedmiBook Pro 14 2022 changes](README.md#redmibook-pro-14-2022-changes) for details and the
+required OpenCore-side settings. The upstream `dist/` kext is **not** compatible with this laptop.
+
 ## 1.1.0 (2026-11-23)
 
 ### Added

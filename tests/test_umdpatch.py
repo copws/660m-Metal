@@ -64,6 +64,13 @@ class UmdPatch(unittest.TestCase):
         self.assertLess(route.index('memcmp(code, csValidatePage25G229'), route.index('routeMultipleLong'))
         self.assertNotIn('"split"', s)
 
+    def test_accepts_existing_lilu_route_stub(self):
+        s = SRC.read_text()
+        self.assertIn('constexpr size_t kRouteStubLen = 6', s)
+        self.assertIn('code[0] == 0xff && code[1] == 0x25', s)
+        self.assertIn('sizeof(csValidatePage25G229) - kRouteStubLen', s)
+        self.assertIn('behind existing ff25 route', s)
+
     def test_wired_once_in_patcher_load(self):
         k = KERN.read_text()
         body = k[k.index('lilu.onPatcherLoadForce('):]

@@ -22,10 +22,10 @@
     },
     "plugin": {
       "path": "Rembrandt660M",
-      "bytes": 2547944,
-      "sha256": "2bb77d906789b7e940140f2a7eba8acf95f572a7f169e71b79cf3fc0150a5dcb",
-      "uuid": "101DBD30-6A86-865F-8303-4CD1EE73544D",
-      "x86_64_slice_bytes": 2547944
+      "bytes": 2547976,
+      "sha256": "80a3da4173bd3fae3327e0c2e5e42fb33eafbc437dee10b06613887de2440cb8",
+      "uuid": "CC15D5FE-D0CC-8864-AA7C-1E6982B933E2",
+      "x86_64_slice_bytes": 2547976
     }
   },
   "imports": 407,

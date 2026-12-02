@@ -16,8 +16,11 @@
 //    rip-relative operand). Only vm_fault + vm_page_validate_cs_mapped(_slow) call it; cs_validate_range
 //    is called by vm_page_validate_cs_mapped_chunk and load_machfile only, and Lilu's own user patcher
 //    (RestrictEvents) takes that one, so only cs_validate_page is routed here.
-//  - the hook goes in only when the 0x134 code bytes of cs_validate_page equal the 25G229 Boot KC bytes
-//    (sha256 a853a59d2ebe4ed4...), else nothing is routed.
+//  - the hook goes in only when the 25G229 cs_validate_page body is identified. Lilu's own routes replace the
+//    first 6 bytes with `ff 25 disp32` (a slotted/medium jump) and leave the rest of the function in place; that
+//    is the shape actually seen on this machine. We accept that 6-byte stub plus the remaining 0x12e matching
+//    bytes, and let routeMultipleLong read the old chain into orgCsValidatePage so we chain after the existing
+//    hook instead of replacing it. Anything else is still rejected.
 //  - the pattern is in 5 dyld-cache images, each whole inside one 4K page: AMDRadeonX6000MTLDriver
 //    text+0x188edc (the one Metal uses here), AMDRadeonX5000MTLDriver, AMDMTLBronzeDriver,
 //    AMDRadeonVADriver, AMDRadeonVADriver2 (all addrlib copies, so every AMD user agrees on xor 0).
@@ -118,7 +121,15 @@ void umdRoute(KernelPatcher &patcher) {
 		return;
 	}
 	const uint8_t *code = reinterpret_cast<const uint8_t *>(cvp);
-	if (memcmp(code, csValidatePage25G229, sizeof(csValidatePage25G229))) {
+	// A previous Lilu route leaves `ff 25 disp32` in the first 6 bytes. Its trampoline holds the original
+	// prologue, and the bytes after the stub are untouched. Verify the tail in that case and let Lilu chain
+	// through the old target via orgCsValidatePage.
+	constexpr size_t kRouteStubLen = 6;  // ff 25 disp32
+	bool pristine = !memcmp(code, csValidatePage25G229, sizeof(csValidatePage25G229));
+	bool stubbed = !pristine && code[0] == 0xff && code[1] == 0x25 &&
+	               !memcmp(code + kRouteStubLen, csValidatePage25G229 + kRouteStubLen,
+	                       sizeof(csValidatePage25G229) - kRouteStubLen);
+	if (!pristine && !stubbed) {
 		size_t at = 0;
 		while (at < sizeof(csValidatePage25G229) && code[at] == csValidatePage25G229[at]) at++;
 		LOG("umd: _cs_validate_page is not the 25G229 code (first difference at +0x%lx), pipeBankXor patch off",
@@ -126,7 +137,8 @@ void umdRoute(KernelPatcher &patcher) {
 		IOLog("REM660: [umdRoute] cs_validate_page bytes differ from 25G229 at +0x%lx, not routed\n", (unsigned long)at);
 		return;
 	}
-	IOLog("REM660: [umdRoute] installing UMD pipeBankXor=0 hook (-rmbumd, 25G229 cs_validate_page verified)\n");
+	IOLog("REM660: [umdRoute] installing UMD pipeBankXor=0 hook (-rmbumd, 25G229 cs_validate_page verified%s)\n",
+	      stubbed ? " behind existing ff25 route" : "");
 	KernelPatcher::RouteRequest req {"_cs_validate_page", wrapCsValidatePage, orgCsValidatePage};
 	if (!patcher.routeMultipleLong(KernelPatcher::KernelID, &req, 1)) {
 		LOG("umd: failed to route cs_validate_page (err %d)", patcher.getError());
