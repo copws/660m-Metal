@@ -9,7 +9,7 @@
 #   3. Backs up that whole EFI folder to ~/Documents/660m-EFI-backups (checked with SHA-256).
 #   4. Installs on a USB test stick (recommended first) or on the internal EFI:
 #      copies Rembrandt660M.kext, registers it directly after Lilu, adds the GPU's DeviceProperties,
-#      adds -lilubetaall -rmbumd to boot-args, checks config.plist with plutil.
+#      adds -lilubetaall -rmbumd -rmbnogolden to boot-args, checks config.plist with plutil.
 #   5. After a successful boot: video decode, sleep off, macOS updates off (step 10).
 #
 # It never touches SIP, NVRAM, PlatformInfo (your serials) or anything outside the EFI folder it installs to.
@@ -202,13 +202,14 @@ patch_efi() {
 	plutil -extract "$dp.ATY,bin_image" raw $stage >/dev/null 2>&1 &&
 		warn "DeviceProperties has ATY,bin_image. It is not needed on 25G229 (left as it is)."
 
-	# boot-args: add -lilubetaall -rmbumd, drop -rem660off (it turns the kext off).
+	# boot-args: add -lilubetaall -rmbumd -rmbnogolden, drop -rem660off (it turns the kext off).
 	plutil -extract NVRAM.Add.$GUID raw $stage >/dev/null 2>&1 || die "config.plist has no NVRAM -> Add -> $GUID."
 	local args=$(plutil -extract NVRAM.Add.$GUID.boot-args raw $stage 2>/dev/null)
 	local -a a=(${=args}) new
 	new=(${a:#-rem660off})
 	(( ${new[(Ie)-lilubetaall]} )) || new+=-lilubetaall
 	(( ${new[(Ie)-rmbumd]} )) || new+=-rmbumd
+	(( ${new[(Ie)-rmbnogolden]} )) || new+=-rmbnogolden
 	if [[ "${(j: :)new}" != "$args" ]]; then
 		plutil -replace NVRAM.Add.$GUID.boot-args -string "${(j: :)new}" $stage
 		changes+="boot-args: \"$args\" -> \"${(j: :)new}\""

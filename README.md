@@ -380,7 +380,7 @@ Skip this step if step 4 said the ready-made kext fits. Everything here runs in 
    With your own kext from step 7, add `--kext <path to your Rembrandt660M.kext>` to the second line.
 4. Choose **1** (test stick). It checks the macOS build, finds the GPU and its PCI path, backs up your EFI to
    `Documents/660m-EFI-backups` (checked with SHA-256), copies the EFI to the stick, then adds the kext directly
-   after Lilu, the DeviceProperties and `-lilubetaall -rmbumd`. It never touches `PlatformInfo`, SIP or NVRAM.
+   after Lilu, the DeviceProperties and `-lilubetaall -rmbumd -rmbnogolden`. It never touches `PlatformInfo`, SIP or NVRAM.
 5. Restart and pick the stick (item 7 below). If it works, run it again and choose **2** (internal EFI), then **3**
    (the settings from step 10).
 
@@ -423,8 +423,9 @@ as before.
    Don't add `ATY,bin_image`: on 25G229 it never reaches the driver, which is why the kext builds the image
    itself. Don't copy an `AAPL00,override-no-connect` from someone else's EFI; it is their panel's EDID.
 6. **Turn on the UMD fix.** In **NVRAM → Add → 7C436110-AB2A-4BBB-A880-FE41995C9F82 → boot-args**, add
-   `-lilubetaall -rmbumd` to what is there. Keep `-v keepsyms=1` for now. Without `-rmbumd`, text and icons in
-   Safari are scrambled.
+   `-lilubetaall -rmbumd -rmbnogolden` to what is there. Keep `-v keepsyms=1` for now. Without `-rmbumd`, text
+   and icons in Safari are scrambled; without `-rmbnogolden` this laptop hangs in a GPU restart loop, so it is
+   mandatory on this fork.
 7. Save the file. Restart, choose the test stick in the boot menu, then macOS in OpenCore.
 
 If the boot hangs, hold the power button for 10 seconds, take the stick out and start again: the laptop boots
@@ -487,6 +488,7 @@ The kext writes its log to `/private/var/log/rmb-msgbuf.log` (readable without s
 | `VFCT ... rejected (raw image is not the verified Lenovo VBIOS)` in the log | The kext doesn't know this VBIOS: the ready-made kext on another laptop or BIOS, or wrong values in step 7.4 | Redo step 3 with the current BIOS settings, then step 7 |
 | No `[vbios]` lines in the log, macOS still slow | The kext didn't load, or the PCI ID checks don't match | `kmutil showloaded \| grep -i rembrandt` must list it. Check the order in **Kernel → Add** (directly after Lilu), then step 7.5 |
 | Scrambled text and icons | `-rmbumd` is missing | Add it to boot-args |
+| Black screen or GPU restart loop | `-rmbnogolden` is missing (mandatory on this fork) | Add it to boot-args |
 | Panel stays at 60 Hz | EDID problem | `grep -a edidfix /private/var/log/rmb-msgbuf.log` |
 | The laptop froze and you had to force it off | Unknown | Boot again and open an issue saying what you were doing. The kext saves the last ~2 minutes before the freeze to `/private/var/log/rmb-msgbuf.prev.log` at the next boot; attach it |
 
@@ -810,7 +812,7 @@ OpenCore ──► Lilu ──► Rembrandt660M.kext
 | `-rmbextbindhdmi` | Also bind a native HDMI port (off by default, **untested**, for laptops with HDMI) |
 | `-rmbnoextreplay` | Turn off the replay of a connect event swallowed at boot |
 | `-rmbnogfxclk` | Turn off the GPU clock policy (the PMFW keeps its boot limits) |
-| `-rmbnogolden` | Diagnostic: leave GC golden registers (GL2C/GL2A match mask, UTCL1_CTRL) at the values firmware programmed, and don't start the rewrite guard |
+| `-rmbnogolden` | Leave GC golden registers (GL2C/GL2A match mask, UTCL1_CTRL) at firmware values and skip the rewrite guard. Diagnostic upstream, but **mandatory on this RedmiBook fork**: without it the X35 ROM hangs in a GPU restart loop |
 | `-rmbnoedidfix` | Turn off the EDID repair (panel falls back to 60 Hz) |
 | `-rmbnotgfix` | Turn off the timing generator fix (with one display, the `Invalid TG (-1)` messages come back) |
 | `-rmbnodispclk` | Keep dispclk/dppclk at 600 MHz (the panel's 120 Hz mode falls back to a real 72 Hz, 4K120 HDMI flashes green) |
@@ -1101,10 +1103,12 @@ queries (it sets `OSTY` and renames `_REG` to `XREG`).
 **PlatformInfo.** SMBIOS `iMac20,1` with your own serials, `UpdateSMBIOSMode` = `Custom` and
 `CustomSMBIOSGuid` (so Windows on the same disk is not affected).
 
-**NVRAM → boot-args.** `-lilubetaall -rmbumd alcid=101 revblock=cpum`, plus `-v keepsyms=1` for the first
-boots. `-rmbumd` is required: without it Safari text and icons are scrambled. The 82TL actually boots with
-`keepsyms=1 debug=0x100 npci=0x3000 -lilubetaall -no_compat_check revblock=cpum dk=0 -rmbdbg alcid=101 -rmbumd`;
-of these only `-lilubetaall` and `-rmbumd` concern the GPU.
+**NVRAM → boot-args.** `-lilubetaall -rmbumd -rmbnogolden alcid=101 revblock=cpum`, plus `-v keepsyms=1`
+for the first boots. `-rmbumd` is required: without it Safari text and icons are scrambled. `-rmbnogolden` is
+**mandatory on this fork**: without it the 82TL golden registers hang the X35 ROM in a reboot loop. The upstream
+boot string, with the mandatory fork addition, is
+`keepsyms=1 debug=0x100 npci=0x3000 -lilubetaall -no_compat_check revblock=cpum dk=0 -rmbdbg alcid=101 -rmbumd -rmbnogolden`;
+of these only `-lilubetaall`, `-rmbumd` and `-rmbnogolden` concern the GPU.
 
 **UEFI → Drivers.** `OpenRuntime.efi`, `HfsPlus.efi`, `ResetNvramEntry.efi` (and `OpenCanopy.efi` for a
 graphical picker).

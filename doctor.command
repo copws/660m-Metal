@@ -51,6 +51,7 @@ bootargs=$(nvram boot-args 2>/dev/null | cut -f2-)
 info "boot-args: ${bootargs:-<none>}"
 [[ " $bootargs " == *" -rmbumd "* ]] || warn "-rmbumd is not in boot-args: text and icons will be scrambled (README step 8.6)"
 [[ " $bootargs " == *" -lilubetaall "* ]] || warn "-lilubetaall is not in boot-args: Lilu may refuse to run on Tahoe"
+[[ " $bootargs " == *" -rmbnogolden "* ]] || warn "-rmbnogolden is not in boot-args: GPU will hang in a restart loop on this fork"
 [[ " $bootargs " == *" -rem660off "* ]] && warn "-rem660off is in boot-args: the kext is switched off on purpose"
 grab system.txt zsh -c "sw_vers; uname -v; sysctl -n hw.model machdep.cpu.brand_string hw.memsize; uptime;
 	print; print boot-args: \$(nvram boot-args 2>/dev/null | cut -f2-); csrutil status; print;
